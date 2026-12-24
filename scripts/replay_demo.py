@@ -10,6 +10,7 @@ import argparse
 import importlib
 import json
 import math
+from datetime import datetime, timedelta
 from numbers import Real
 
 from src.historical_replay import (
@@ -26,6 +27,20 @@ DEMO_REQUEST = {
     "radius_km": 1.0,
     "prediction_timestamp": "2023-01-16T12:00:00",
     "prediction_horizon": 30,
+}
+
+# The secondary location exactly matches verified UrbanEV station 1847.
+SECONDARY_REQUEST = {
+    "user_latitude": 22.538613,
+    "user_longitude": 114.051136,
+    "radius_km": 0.5,
+    "prediction_timestamp": "2023-01-18T13:10:00",
+    "prediction_horizon": 30,
+}
+SCENARIOS = {
+    "primary": DEMO_REQUEST,
+    "secondary": SECONDARY_REQUEST,
+    "empty-radius": {**DEMO_REQUEST, "radius_km": 0.01},
 }
 
 
@@ -47,6 +62,29 @@ def validate_request(request: dict) -> None:
     validate_prediction_timestamp(request["prediction_timestamp"])
 
 
+def inspect_request_coverage(request: dict) -> dict:
+    """Only input-coverage diagnostics for demonstration; NOT the ranking module."""
+    validate_request(request)
+    snapshot = inspect_historical_snapshot(request["prediction_timestamp"])
+    latitude, longitude = map(math.radians, [request["user_latitude"], request["user_longitude"]])
+    nearby = set()
+    for station in load_station_metadata():
+        slat, slon = map(math.radians, [station["latitude"], station["longitude"]])
+        a = (math.sin((slat - latitude) / 2) ** 2
+             + math.cos(latitude) * math.cos(slat) * math.sin((slon - longitude) / 2) ** 2)
+        distance = 6371.0 * 2 * math.asin(math.sqrt(min(1.0, max(0.0, a))))
+        if distance <= request["radius_km"]:
+            nearby.add(station["station_id"])
+    eligible = nearby.intersection(snapshot.observations.station_id)
+    return {
+        "total_valid": len(snapshot.observations),
+        "nearby": len(nearby),
+        "eligible": len(eligible),
+        "excluded_station_ids": sorted(nearby - eligible),
+        "eligible_station_ids": sorted(eligible),
+    }
+
+
 def run_demo_request(request: dict, predict_availability, rank_stations) -> list[dict]:
     """Integration harness, not a replacement for a production module."""
     validate_request(request)
@@ -60,21 +98,35 @@ def run_demo_request(request: dict, predict_availability, rank_stations) -> list
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inspect-only", action="store_true")
+    parser.add_argument("--scenario", choices=SCENARIOS, default="primary")
     parser.add_argument("--prediction-module", default="src.prediction",
                         help="module exposing predict_availability")
     parser.add_argument("--recommendation-module", default="src.recommendation",
                         help="module exposing rank_stations")
     args = parser.parse_args()
-    snap = inspect_historical_snapshot(DEMO_REQUEST["prediction_timestamp"])
+    base_request = SCENARIOS[args.scenario]
+    snap = inspect_historical_snapshot(base_request["prediction_timestamp"])
+    coverage = inspect_request_coverage(base_request)
     print("HISTORICAL REPLAY — archived UrbanEV, NOT live availability")
+    print("Scenario:", args.scenario)
     print("Local replay time:", snap.prediction_timestamp)
+    print("Search radius:", base_request["radius_km"], "km")
+    print("Geographic candidates:", coverage["nearby"])
+    print("Eligible nearby:", coverage["eligible"])
+    print("Excluded nearby IDs:", coverage["excluded_station_ids"])
     print("Current/past feature coverage:", len(snap.observations), "valid stations")
     print("Excluded:", len(snap.skipped))
     print(snap.skipped.to_string(index=False))
     if args.inspect_only:
-        print("\nObserved inputs (not predicted probabilities):")
+        for h in PREDICTION_HORIZONS:
+            target = datetime.fromisoformat(snap.prediction_timestamp) + timedelta(minutes=h)
+            print(f"Target time ({h} min): {target.isoformat()}")
+        print("\nObserved nearby inputs (not predicted probabilities):")
+        eligible = set(coverage["eligible_station_ids"])
+        examples = [i for i in [1847, 1879, 1882] if i in eligible]
+        examples += [i for i in sorted(eligible) if i not in examples]
         print(snap.observations.loc[
-            snap.observations.station_id.isin([1847, 1879, 1882]),
+            snap.observations.station_id.isin(examples[:3]),
             ["station_id", "current_idle", "current_busy", "idle_lag_120"],
         ].to_string(index=False))
         return
@@ -85,7 +137,7 @@ def main():
         parser.exit(2, f"Integration component not ready: {exc}. "
                     "Use --inspect-only until the teammates' functions are available.\n")
     for horizon in PREDICTION_HORIZONS:
-        request = {**DEMO_REQUEST, "prediction_horizon": horizon}
+        request = {**base_request, "prediction_horizon": horizon}
         print(f"\n{horizon}-minute forecast, not live availability:")
         recommendations = run_demo_request(request, predict, rank)
         print(f"{len(recommendations)} ranked stations")

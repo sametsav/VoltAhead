@@ -67,11 +67,10 @@ after adding the horizon.
 
 **Important identifier constraint:** UrbanEV station IDs are numeric, and
 the fitted Random Forest OneHotEncoder was trained on numeric IDs. Keep
-`station_id` numeric inside the input DataFrame and fitted pipeline. Convert
-to a canonical decimal string for output dictionaries, e.g. `"1847"`.
-Do not add an invented `station_` prefix. The metadata function already uses
-the same decimal string identifiers. Coordinate entries come directly from
-the dataset.
+`station_id` numeric inside the input DataFrame and fitted pipeline. Use native Python integer IDs in output dictionaries as well, e.g.
+`1847`. Do not add an invented `station_` prefix. The metadata function uses
+the same integer identifiers. Coordinate entries come directly from the dataset.
+This follows the revised team integration contract.
 
 If a station lacks usable coordinates, it may remain a valid prediction
 input but is omitted from distance-based station metadata; the ranking module
@@ -127,6 +126,15 @@ selection or an estimate of generalization performance.
 | DEMO-40 | 40 | 2023-01-16T12:40:00 | 21 |
 | DEMO-60 | 60 | 2023-01-16T13:00:00 | 21 |
 
+Additional verified scenarios (all use actual station metadata and complete
+historical inputs, inside the held-out period):
+
+| CLI scenario | Shenzhen time | User coordinates | Radius | Nearby / complete |
+|---|---|---|---:|---:|
+| primary | 2023-01-16T12:00:00 | 22.54, 114.05 | 1 km | 23 / 21 |
+| secondary | 2023-01-18T13:10:00 | 22.538613, 114.051136 (actual station 1847) | 0.5 km | 3 / 3 |
+| empty-radius | 2023-01-16T12:00:00 | 22.54, 114.05 | 0.01 km | 0 / 0 |
+
 The expected counts are verified from actual inputs and station locations,
 not model probabilities or rankings. Those must be produced by the frozen RF
 and the actual ranking module at integration time.
@@ -138,7 +146,9 @@ the two CSV files extracted from `data/VoltAhead_Dataset.zip` into `data/`.
 
 ```powershell
 python -m unittest discover -s tests -p "test_historical_replay.py" -v
-python -m scripts.replay_demo --inspect-only
+python -m scripts.replay_demo --inspect-only --scenario primary
+python -m scripts.replay_demo --inspect-only --scenario secondary
+python -m scripts.replay_demo --inspect-only --scenario empty-radius
 ```
 
 | Scenario | Expected behavior |
@@ -156,20 +166,34 @@ python -m scripts.replay_demo --inspect-only
 | Repeat same snapshot | Identical DataFrame |
 | Shared preprocessing parity | Recomputed temporal, current, and lag features match shared functions |
 
-After Zümra and Nehir's components are integrated, copy the exact artifact
-from the team folder into `outputs/models/random_forest/initial_model.joblib`
-and use the matching model environment from the saved metadata.
+Nehir owns the original Random Forest Initial artifact handoff, including
+SHA-256 and reload validation. Samet does not recreate the file or change
+the configuration. Once the verified file is provided in
+`outputs/models/random_forest/initial_model.joblib`, the replay/model compatibility
+test can run independently of prediction and ranking modules:
+
+```powershell
+python -m unittest discover -s tests -p "test_replay_model_compatibility.py" -v
+```
+
+This checks the frozen fitted pipeline, feature order and probability
+consistency on the actual historical snapshots at all three horizons.
+
+After Zümra and Nehir's components are integrated, use the matching model
+environment from saved metadata and run the full suite.
 
 ```powershell
 # If teammates use different names, put their actual import paths here:
 $env:VOLTAHEAD_PREDICTION_MODULE = "src.prediction"
 $env:VOLTAHEAD_RECOMMENDATION_MODULE = "src.recommendation"
-python -m unittest discover -s tests -p "test_replay_integration.py" -v
-python -m scripts.replay_demo --prediction-module src.prediction --recommendation-module src.recommendation
+# Final gate must fail, rather than skip, if prerequisites are absent:
+$env:VOLTAHEAD_REQUIRE_INTEGRATION = "1"
+python -m unittest discover -s tests -v
+python -m scripts.replay_demo --scenario primary --prediction-module src.prediction --recommendation-module src.recommendation
 ```
 
 Real integration tests verify the artifact's documented SHA-256, exact
-prediction and recommendation fields, string station IDs, complete prediction
+prediction and recommendation fields, integer station IDs, complete prediction
 coverage, target timestamps, finite probabilities in [0,1], agreement with
 the frozen artifact's direct predict_proba output, 0.5 threshold consistency,
 Haversine filtering, deterministic tie-breaking, repeated outputs, empty
@@ -217,12 +241,16 @@ Executed against the repository's shared ZIP extracted by the authoring
 environment, with Python 3.12.16, pandas 2.2.3, NumPy 2.3.5, and
 scikit-learn 1.8.0:
 
-- 14 historical replay tests passed (including real UrbanEV rows and
-  separate missing-metadata fault injection).
-- 13 pre-existing evaluation tests passed unchanged.
-- End-to-end test class skipped: prediction and recommendation modules and
-  the saved RF artifact were not available at the inspected commit.
-- Inspect-only demo ran successfully. No model probabilities were generated.
+- 16 historical replay tests passed (including real UrbanEV rows, revised
+  integer identifiers, different locations and separate missing-metadata
+  fault injection).
+- 1 frozen configuration compatibility test passed.
+- 13 pre-existing evaluation tests passed unchanged (30 executed and passed).
+- Two test classes skipped: model compatibility needs the original artifact,
+  and end-to-end needs the artifact plus prediction/recommendation modules.
+- All three inspect-only demo scenarios ran successfully. No model
+  probabilities were generated. Strict final integration mode intentionally
+  fails until the missing prerequisites are supplied.
 
 The original RF was saved with a different software environment, documented
 in `outputs/tables/random_forest_initial_metadata.json`. Match that

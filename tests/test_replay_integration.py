@@ -19,7 +19,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from scripts.replay_demo import DEMO_REQUEST, run_demo_request
+from scripts.replay_demo import DEMO_REQUEST, SECONDARY_REQUEST, run_demo_request
 from src.historical_replay import load_historical_snapshot, load_station_metadata
 from src.preprocessing import FEATURE_COLUMNS
 
@@ -59,7 +59,10 @@ class TestEndToEnd(unittest.TestCase):
         if not model_path.is_file():
             missing.append(str(model_path.relative_to(ROOT)))
         if missing:
-            raise unittest.SkipTest("Integration prerequisites missing: " + ", ".join(missing))
+            message = "Integration prerequisites missing: " + ", ".join(missing)
+            if os.environ.get("VOLTAHEAD_REQUIRE_INTEGRATION") == "1":
+                raise AssertionError(message)
+            raise unittest.SkipTest(message)
         with model_path.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
         if digest != config["artifact_sha256"]:
@@ -71,22 +74,23 @@ class TestEndToEnd(unittest.TestCase):
         cls.metadata = load_station_metadata()
         cls.observations = load_historical_snapshot(DEMO_REQUEST["prediction_timestamp"])
 
-    def check_predictions(self, predictions, request):
+    def check_predictions(self, predictions, request, observations=None):
         self.assertIsInstance(predictions, list)
-        expected_ids = set(self.observations.station_id.astype(str))
+        observations = self.observations if observations is None else observations
+        expected_ids = set(observations.station_id.astype(int))
         ids = [p["station_id"] for p in predictions]
         self.assertEqual(set(ids), expected_ids)
         self.assertEqual(len(ids), len(set(ids)))
         target = (pd.Timestamp(request["prediction_timestamp"])
                   + pd.Timedelta(minutes=request["prediction_horizon"])).isoformat()
         horizon = request["prediction_horizon"]
-        x = self.observations.assign(prediction_horizon=horizon)[FEATURE_COLUMNS]
+        x = observations.assign(prediction_horizon=horizon)[FEATURE_COLUMNS]
         available_idx = list(self.reference_model.classes_).index(1)
-        reference = dict(zip(x.station_id.astype(str),
+        reference = dict(zip(x.station_id.astype(int),
                              self.reference_model.predict_proba(x)[:, available_idx]))
         for p in predictions:
             self.assertTrue(PRED_FIELDS.issubset(p))
-            self.assertIsInstance(p["station_id"], str)
+            self.assertIs(type(p["station_id"]), int)
             self.assertEqual(p["prediction_timestamp"], request["prediction_timestamp"])
             self.assertEqual(p["target_timestamp"], target)
             self.assertEqual(p["prediction_horizon"], horizon)
@@ -110,6 +114,7 @@ class TestEndToEnd(unittest.TestCase):
         for position, (rec, (pred, distance)) in enumerate(zip(recommendations, eligible), 1):
             self.assertTrue(REC_FIELDS.issubset(rec))
             self.assertEqual(rec["rank"], position)
+            self.assertIs(type(rec["station_id"]), int)
             self.assertEqual(rec["station_id"], pred["station_id"])
             self.assertAlmostEqual(rec["distance_km"], distance, places=3)
             for col in ("prediction_horizon", "availability_probability", "predicted_availability"):
@@ -129,6 +134,17 @@ class TestEndToEnd(unittest.TestCase):
                 self.assertEqual(len(rec), 21)
                 self.assertEqual(rec, run_demo_request(request, self.predict, self.rank))
 
+    def test_secondary_location_and_timestamp(self):
+        for h in (30, 40, 60):
+            with self.subTest(horizon=h):
+                request = {**SECONDARY_REQUEST, "prediction_horizon": h}
+                observations = load_historical_snapshot(request["prediction_timestamp"])
+                predictions = self.predict(observations.copy(), h)
+                self.check_predictions(predictions, request, observations)
+                rec = run_demo_request(request, self.predict, self.rank)
+                self.check_recommendations(rec, predictions, request)
+                self.assertEqual(len(rec), 3)
+
     def test_no_stations_within_radius(self):
         request = {**DEMO_REQUEST, "radius_km": 0.01}
         self.assertEqual(run_demo_request(request, self.predict, self.rank), [])
@@ -142,9 +158,9 @@ class TestEndToEnd(unittest.TestCase):
     def test_missing_coordinates_do_not_rank(self):
         predictions = self.predict(self.observations.copy(), 30)
         # Remove, rather than invent, one genuine station coordinate record.
-        metadata = [m for m in self.metadata if m["station_id"] != "1847"]
+        metadata = [m for m in self.metadata if m["station_id"] != 1847]
         rec = self.rank(predictions, metadata, DEMO_REQUEST)
-        self.assertNotIn("1847", [r["station_id"] for r in rec])
+        self.assertNotIn(1847, [r["station_id"] for r in rec])
         self.assertEqual(len(rec), 20)
 
 

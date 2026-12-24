@@ -5,7 +5,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from scripts.replay_demo import DEMO_REQUEST, run_demo_request, validate_request
+from scripts.replay_demo import (DEMO_REQUEST, SECONDARY_REQUEST, SCENARIOS,
+                                 inspect_request_coverage, run_demo_request, validate_request)
 from src import data_loader as dl
 from src.historical_replay import (
     HistoricalReplay,
@@ -90,14 +91,14 @@ class TestReplay(unittest.TestCase):
         self.assertTrue(pd.isna(self.raw.loc[(1895, t), "idle"]))
         self.assertNotIn(1895, x.station_id.tolist())
         skipped = self.snapshot.skipped.set_index("station_id")
-        self.assertEqual(skipped.loc["1895", "reason"], "missing_current_observation")
+        self.assertEqual(skipped.loc[1895, "reason"], "missing_current_observation")
 
     def test_real_missing_lags_not_imputed(self):
         t = pd.Timestamp(TIME)
         self.assertTrue(np.isfinite(self.raw.loc[(1790, t), "idle"]))
         self.assertTrue(pd.isna(self.raw.loc[(1790, t - pd.Timedelta(minutes=120)), "idle"]))
         self.assertNotIn(1790, self.snapshot.observations.station_id.tolist())
-        reason = self.snapshot.skipped.set_index("station_id").loc["1790", "reason"]
+        reason = self.snapshot.skipped.set_index("station_id").loc[1790, "reason"]
         self.assertEqual(reason, "missing_lag_features:15,30,40,60,120")
 
     def test_real_fully_occupied_is_valid(self):
@@ -114,10 +115,10 @@ class TestReplay(unittest.TestCase):
         replay = HistoricalReplay(self.raw, info)
         snapshot = replay.snapshot(TIME)
         self.assertIn(1847, snapshot.observations.station_id.tolist())
-        self.assertNotIn("1847", [m["station_id"] for m in replay.station_metadata()])
+        self.assertNotIn(1847, [m["station_id"] for m in replay.station_metadata()])
         self.assertNotIn(1848, snapshot.observations.station_id.tolist())
         self.assertEqual(
-            snapshot.skipped.set_index("station_id").loc["1848", "reason"],
+            snapshot.skipped.set_index("station_id").loc[1848, "reason"],
             "missing_or_invalid_capacity",
         )
         # A missing metadata row must not silently disappear.
@@ -127,7 +128,7 @@ class TestReplay(unittest.TestCase):
     def test_metadata_ids_and_coordinates_from_urban_ev(self):
         by_id = self.info.set_index("station_id")
         for station in self.replay.station_metadata():
-            self.assertIsInstance(station["station_id"], str)
+            self.assertIs(type(station["station_id"]), int)
             raw = by_id.loc[int(station["station_id"])]
             self.assertEqual(station["latitude"], raw.latitude)
             self.assertEqual(station["longitude"], raw.longitude)
@@ -162,6 +163,24 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(len(nearby & valid_ids), 21)
         self.assertEqual(nearby - valid_ids, {1790, 1895})
         self.assertFalse((distance <= 0.01).any())
+
+    def test_secondary_location_and_timestamp(self):
+        # Different actual location, radius and historical timestamp.
+        metadata = next(m for m in self.replay.station_metadata() if m["station_id"] == 1847)
+        self.assertEqual(SECONDARY_REQUEST["user_latitude"], metadata["latitude"])
+        self.assertEqual(SECONDARY_REQUEST["user_longitude"], metadata["longitude"])
+        for horizon in (30, 40, 60):
+            coverage = inspect_request_coverage({**SECONDARY_REQUEST, "prediction_horizon": horizon})
+            self.assertEqual(coverage["nearby"], 3)
+            self.assertEqual(coverage["eligible"], 3)
+            self.assertEqual(coverage["excluded_station_ids"], [])
+
+    def test_empty_radius_real_coverage(self):
+        coverage = inspect_request_coverage(SCENARIOS["empty-radius"])
+        self.assertEqual(coverage["nearby"], 0)
+        self.assertEqual(coverage["eligible"], 0)
+        # The replay itself still provides the real full-region snapshot.
+        self.assertEqual(coverage["total_valid"], 90)
 
     def test_no_complete_early_snapshot(self):
         earliest = dl.START.isoformat()

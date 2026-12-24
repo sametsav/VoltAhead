@@ -80,7 +80,7 @@ class HistoricalReplay:
         """Build one valid row per station using only exact t and t-lag values.
 
         The output uses numeric station_id for the fitted Random Forest encoder.
-        External JSON dictionaries should use str(int(station_id)), e.g. "1847".
+        Shared request/response dictionaries also use native int IDs, e.g. 1847.
         Missing observations/lag features/capacity are not imputed.
         Missing coordinates do not invalidate model inputs, but those stations
         are excluded from station_metadata() so ranking cannot include them.
@@ -132,7 +132,7 @@ class HistoricalReplay:
                     )
                     records.append(record)
             if reason is not None:
-                skipped.append({"station_id": str(int(station_id)), "reason": reason})
+                skipped.append({"station_id": int(station_id), "reason": reason})
         return Snapshot(
             pd.DataFrame(records, columns=SNAPSHOT_COLUMNS),
             pd.DataFrame(skipped, columns=SKIP_COLUMNS),
@@ -147,7 +147,7 @@ class HistoricalReplay:
         )
         return [
             {
-                "station_id": str(int(station_id)),
+                "station_id": int(station_id),
                 "latitude": float(row.latitude),
                 "longitude": float(row.longitude),
             }
