@@ -156,27 +156,52 @@ class TestEndToEnd(unittest.TestCase):
             self.assertAlmostEqual(rec["latitude"], meta[rec["station_id"]]["latitude"])
             self.assertAlmostEqual(rec["longitude"], meta[rec["station_id"]]["longitude"])
 
+    def run_checked_demo(self, request, observations):
+        # Capture the exact DataFrame used by actual ranking; repeated forest
+        # inference can differ by machine epsilon under parallel summation.
+        captured = []
+
+        def checked_rank(predictions, metadata, req):
+            captured.append(predictions.copy())
+            return self.rank(predictions, metadata, req)
+
+        recommendations = run_demo_request(request, self.predict, checked_rank)
+        self.assertEqual(len(captured), 1)
+        self.check_predictions(captured[0], request, observations)
+        self.check_recommendations(recommendations, captured[0], request)
+        return recommendations, captured[0]
+
     def test_all_three_horizons_and_determinism(self):
         for h in (30, 40, 60):
             with self.subTest(horizon=h):
                 request = {**DEMO_REQUEST, "prediction_horizon": h}
                 predictions = self.predict(self.observations.copy(), h)
                 self.check_predictions(predictions, request)
-                pd.testing.assert_frame_equal(predictions, self.predict(self.observations.copy(), h))
-                rec = run_demo_request(request, self.predict, self.rank)
-                self.check_recommendations(rec, predictions, request)
+                rec, actual = self.run_checked_demo(request, self.observations)
+                pd.testing.assert_frame_equal(predictions, actual, rtol=0, atol=1e-12)
                 self.assertEqual(len(rec), 21)
-                self.assertEqual(rec, run_demo_request(request, self.predict, self.rank))
+                repeated, repeated_predictions = self.run_checked_demo(request, self.observations)
+                pd.testing.assert_frame_equal(actual, repeated_predictions, rtol=0, atol=1e-12)
+                # Within one inference, ordering and probabilities must obey
+                # the exact ranking rule. Across inferences, compare station
+                # identities and scores with numerical tolerance.
+                left, right = (pd.DataFrame(rows).sort_values("station_id").reset_index(drop=True)
+                               for rows in (rec, repeated))
+                pd.testing.assert_frame_equal(
+                    left.drop(columns="rank"), right.drop(columns="rank"), rtol=0, atol=1e-12
+                )
+                for i, first in enumerate(rec):
+                    for second in rec[i+1:]:
+                        if first["availability_probability"] - second["availability_probability"] > 1e-12:
+                            ranks = {row["station_id"]: row["rank"] for row in repeated}
+                            self.assertLess(ranks[first["station_id"]], ranks[second["station_id"]])
 
     def test_secondary_location_and_timestamp(self):
         for h in (30, 40, 60):
             with self.subTest(horizon=h):
                 request = {**SECONDARY_REQUEST, "prediction_horizon": h}
                 observations = load_historical_snapshot(request["prediction_timestamp"])
-                predictions = self.predict(observations.copy(), h)
-                self.check_predictions(predictions, request, observations)
-                rec = run_demo_request(request, self.predict, self.rank)
-                self.check_recommendations(rec, predictions, request)
+                rec, predictions = self.run_checked_demo(request, observations)
                 self.assertEqual(len(rec), 3)
 
     def test_no_stations_within_radius(self):

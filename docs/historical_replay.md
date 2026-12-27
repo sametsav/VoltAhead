@@ -271,7 +271,83 @@ Rechecked against main commit `27b07f7` using the actual shared dataset:
 16 historical replay tests, 2 merged-module interface tests, 1 frozen
 configuration test and 13 existing evaluation tests passed (32 total).
 All three inspect-only scenarios reproduced the documented coverage counts.
-The full demo fails with a clear missing-artifact message in this environment.
-Two model-dependent test classes remain skipped because the original
-`initial_model.joblib` has not been supplied here. Strict integration and
-the UI demonstration are not yet verified; no probability results are claimed.
+At that stage the full demo reported a missing-artifact error and two model-dependent
+test classes were skipped. The artifact recovery and subsequent results below
+supersede that status.
+
+
+### Verified original model and end-to-end replay (2026-12-27)
+
+The team-supplied `random_forest_artifacts.zip` contains the original
+`outputs/models/random_forest/initial_model.joblib` (3,322,119 bytes) and
+`outputs/predictions/random_forest/initial_validation.parquet`. The exact
+model SHA-256 matches `final_model_config.json`:
+
+`59971b14c5354140658be2fff4f87f749283b831695e086a88aadd841fddb2b1`
+
+No retraining, optimization, reserialization or fitted pipeline modification
+was performed. The model and saved prediction Parquet remain gitignored.
+Extract these two original files at the same relative paths from the
+team's archive. Do not add them to Git.
+
+Executed from the repository root against the shared actual UrbanEV data:
+
+```powershell
+$env:VOLTAHEAD_REQUIRE_INTEGRATION = "1"
+python -m unittest discover -s tests -p "test_replay*.py" -v
+python -m unittest discover -s tests -p "test_historical_replay.py" -v
+python -m unittest discover -s tests -p "test_evaluation.py" -v
+python -m unittest discover -s tests -p "test_prediction_integration.py" -v
+python -m scripts.replay_demo --scenario primary
+python -m scripts.replay_demo --scenario secondary
+python -m scripts.replay_demo --scenario empty-radius
+```
+
+| Test group | Passed |
+|---|---:|
+| Historical replay | 16 |
+| Replay integration, frozen model and saved validation comparison | 11 |
+| Existing evaluation | 13 |
+| Existing prediction integration | 10 |
+| **Total (these four targeted suites)** | **50** |
+
+No failures or skips in these targeted suites after the test comparisons
+were corrected to distinguish exact per-inference ranking from numerical
+repeatability. Parallel forest probability accumulation can differ by
+machine epsilon across independent calls. The original exact equality
+assertions were replaced by an absolute probability tolerance of 1e-12
+for repeat inference only; ranking is still tested against the exact
+prediction DataFrame consumed in each call, preserving the actual
+probability/distance/ID sorting rule.
+
+`test_replay_validation_parity.py` additionally reproduces **807** original
+saved validation predictions across Jan 6, 9 and 12 at 12:00 Shenzhen local
+time and all three horizons. All keys matched, zero binary labels differed,
+and the measured maximum absolute probability difference was approximately
+3.33e-16 in the initial comparison. Reference predictions are read only
+after inference, not used for replay inputs or model selection. This optional
+test skips if the saved validation Parquet is not supplied.
+
+**Environment note:** verification used Python 3.12.16, scikit-learn 1.8.0,
+pandas 2.2.3, NumPy 2.3.5 and joblib 1.5.3. The original model metadata
+records Python 3.14.6, scikit-learn 1.9.1, pandas 3.1.1, NumPy 2.5.5 and
+joblib 1.6.0. Loading raised scikit-learn's InconsistentVersionWarning;
+the saved validation comparison provides evidence that this sample agrees
+numerically, but it does not establish cross-version compatibility generally.
+Use the original training environment when available and repeat the checks
+before the final demonstration.
+
+| Actual replay scenario | 30 min recommendations | 40 min | 60 min |
+|---|---:|---:|---:|
+| primary | 21 | 21 | 21 |
+| secondary | 3 | 3 | 3 |
+| empty-radius | 0 | 0 | 0 |
+
+For the primary scenario, station 1848 ranked first for each of the three
+horizons in the verified run. Its P(Available=1) was approximately 0.999317,
+0.999303 and 0.999267, respectively. These are original model forecasts,
+not measured future occupancy or guaranteed availability.
+
+The historical replay → original prediction → recommendation chain is now
+tested on real data. UI/map integration and the full final application demo
+remain separate outstanding checks. This is not a claim of live availability.
