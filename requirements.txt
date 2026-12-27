@@ -8,3 +8,4 @@ ipykernel
 pyarrow
 psutil
 joblib
+streamlit>=1.50

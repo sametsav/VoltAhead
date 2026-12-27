@@ -272,3 +272,12 @@ The final preprocessing pipeline verifies:
 - No future target information in the model input feature list
 
 The reusable module was verified to reproduce the notebook-generated datasets exactly.
+
+## Interface (prototype)
+
+A Streamlit interface for the recommendation workflow lives in `app/`. It starts with a clearly labelled
+**mock** backend; see `docs/ui_backend_contract.md` for how the real backend plugs in.
+
+```bash
+streamlit run app/streamlit_app.py
+```
