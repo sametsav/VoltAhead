@@ -3,11 +3,11 @@
 
 ## 1. Repository inspection and scope
 
-Base commit: `5b7108a` (main, final model evaluation merged).
+Original base commit: `5b7108a` (final model evaluation merged).
+Integration base: `27b07f7` (PR #16 recommendation and PR #17 prediction merged).
 The project already contains the shared loader, preprocessing functions, Random
 Forest training code, final evaluation configuration and a ZIP of the selected
-100 UrbanEV stations. At inspection, the runtime prediction, ranking and UI
-modules were not yet present. The selected model artifact is deliberately
+100 UrbanEV stations. The real prediction and ranking modules are now present; UI integration is separate. The selected model artifact is deliberately
 ignored by Git.
 
 | Existing source | Integration use |
@@ -59,7 +59,9 @@ metadata = load_station_metadata()
 ```
 
 `observations` is a pandas DataFrame, one row per valid station, ordered by ID.
-It contains `prediction_timestamp` (ISO local string), followed by the 15
+It contains `time` (timezone-naive pandas datetime required by the merged
+prediction function), `prediction_timestamp` (ISO local string for the replay
+contract), followed by the 15
 shared features other than `prediction_horizon`. The horizon belongs to the
 prediction module's function argument, not the snapshot. The prediction
 module should select the existing `FEATURE_COLUMNS` in their exact order
@@ -70,7 +72,10 @@ the fitted Random Forest OneHotEncoder was trained on numeric IDs. Keep
 `station_id` numeric inside the input DataFrame and fitted pipeline. Use native Python integer IDs in output dictionaries as well, e.g.
 `1847`. Do not add an invented `station_` prefix. The metadata function uses
 the same integer identifiers. Coordinate entries come directly from the dataset.
-This follows the revised team integration contract.
+The merged ranking module returns canonical numeric strings, so the demo
+harness converts them to native integers at its output boundary. Its ranking
+policy and probabilities are unchanged. The UI should accept the team
+contract or explicitly normalize the identifier type.
 
 If a station lacks usable coordinates, it may remain a valid prediction
 input but is omitted from distance-based station metadata; the ranking module
@@ -89,15 +94,19 @@ request = {
     "prediction_timestamp": "2023-01-16T12:00:00",
     "prediction_horizon": 30,
 }
-# After both teammates' modules are available:
+from src.prediction_integration import predict_availability
+from src.recommendation import rank_stations
 predictions = predict_availability(observations, request["prediction_horizon"])
 recommendations = rank_stations(predictions, metadata, request)
 ```
 
-The demo harness assumes `src.prediction` and `src.recommendation` only as
-default module paths; CLI flags and test environment variables allow the actual
-team filenames without changing the function signatures. Confirm these names
-and the DataFrame input format with Zümra and Nehir before merging.
+The merged prediction function returns a DataFrame with `station_id`, `time`,
+`target_time`, `prediction_horizon`, `y_pred`, `y_prob`. This is exactly the
+input schema of the merged recommendation function. No target label is part of
+an inference snapshot. The demo imports these modules by default, and checks
+the frozen artifact hash before model loading. A package-relative import was
+added to the prediction module (with its existing standalone import retained);
+its inference logic was not changed.
 
 ## 4. Verified historical scenario
 
@@ -179,20 +188,20 @@ python -m unittest discover -s tests -p "test_replay_model_compatibility.py" -v
 This checks the frozen fitted pipeline, feature order and probability
 consistency on the actual historical snapshots at all three horizons.
 
-After Zümra and Nehir's components are integrated, use the matching model
-environment from saved metadata and run the full suite.
+With the merged components and verified artifact, use the matching model
+environment from saved metadata and run the replay integration gate.
 
 ```powershell
-# If teammates use different names, put their actual import paths here:
-$env:VOLTAHEAD_PREDICTION_MODULE = "src.prediction"
-$env:VOLTAHEAD_RECOMMENDATION_MODULE = "src.recommendation"
 # Final gate must fail, rather than skip, if prerequisites are absent:
 $env:VOLTAHEAD_REQUIRE_INTEGRATION = "1"
-python -m unittest discover -s tests -v
-python -m scripts.replay_demo --scenario primary --prediction-module src.prediction --recommendation-module src.recommendation
+python -m unittest discover -s tests -p "test_replay*.py" -v
+python -m unittest discover -s tests -p "test_historical_replay.py" -v
+python -m scripts.replay_demo --scenario primary
 ```
 
-Real integration tests verify the artifact's documented SHA-256, exact
+Two interface smoke tests use the actual merged modules to validate incorrect
+inputs and the empty-snapshot path without requiring a model. Full model
+integration tests verify the artifact's documented SHA-256, exact
 prediction and recommendation fields, integer station IDs, complete prediction
 coverage, target timestamps, finite probabilities in [0,1], agreement with
 the frozen artifact's direct predict_proba output, 0.5 threshold consistency,
@@ -247,7 +256,7 @@ scikit-learn 1.8.0:
 - 1 frozen configuration compatibility test passed.
 - 13 pre-existing evaluation tests passed unchanged (30 executed and passed).
 - Two test classes skipped: model compatibility needs the original artifact,
-  and end-to-end needs the artifact plus prediction/recommendation modules.
+  and end-to-end needs the artifact (prediction/recommendation were not yet merged).
 - All three inspect-only demo scenarios ran successfully. No model
   probabilities were generated. Strict final integration mode intentionally
   fails until the missing prerequisites are supplied.
@@ -255,3 +264,14 @@ scikit-learn 1.8.0:
 The original RF was saved with a different software environment, documented
 in `outputs/tables/random_forest_initial_metadata.json`. Match that
 environment for the actual model deserialization/inference checks.
+
+### Integration update after PR #16 and #17
+
+Rechecked against main commit `27b07f7` using the actual shared dataset:
+16 historical replay tests, 2 merged-module interface tests, 1 frozen
+configuration test and 13 existing evaluation tests passed (32 total).
+All three inspect-only scenarios reproduced the documented coverage counts.
+The full demo fails with a clear missing-artifact message in this environment.
+Two model-dependent test classes remain skipped because the original
+`initial_model.joblib` has not been supplied here. Strict integration and
+the UI demonstration are not yet verified; no probability results are claimed.

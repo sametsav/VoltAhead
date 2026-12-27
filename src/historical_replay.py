@@ -18,7 +18,7 @@ from .preprocessing import FEATURE_COLUMNS, LAG_INTERVALS
 
 # Horizon is supplied independently to Zümra's predict_availability().
 SNAPSHOT_FEATURE_COLUMNS = [c for c in FEATURE_COLUMNS if c != "prediction_horizon"]
-SNAPSHOT_COLUMNS = ["prediction_timestamp", *SNAPSHOT_FEATURE_COLUMNS]
+SNAPSHOT_COLUMNS = ["time", "prediction_timestamp", *SNAPSHOT_FEATURE_COLUMNS]
 SKIP_COLUMNS = ["station_id", "reason"]
 ISO_LOCAL = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
@@ -117,6 +117,7 @@ class HistoricalReplay:
                     reason = "invalid_lag_features"
                 else:
                     record = {
+                        "time": t,
                         "prediction_timestamp": t.isoformat(),
                         "station_id": int(station_id),
                         "hour": t.hour,
@@ -163,7 +164,8 @@ def _shared_replay() -> HistoricalReplay:
 def load_historical_snapshot(prediction_timestamp: str) -> pd.DataFrame:
     """Shared interface: return valid historical observations for prediction.
 
-    Schema: prediction_timestamp (ISO str), station_id (int for the fitted
+    Schema: time (local pandas datetime), prediction_timestamp (ISO str),
+    station_id (int for the fitted
     encoder), remaining shared numerical features except prediction_horizon.
     Zümra adds prediction_horizon and selects FEATURE_COLUMNS in exact order.
     """

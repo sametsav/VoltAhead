@@ -7,11 +7,13 @@ Full mode calls the two teammates' functions; no substitute model or ranking.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import math
 from datetime import datetime, timedelta
 from numbers import Real
+from pathlib import Path
 
 from src.historical_replay import (
     inspect_historical_snapshot,
@@ -72,8 +74,8 @@ def inspect_request_coverage(request: dict) -> dict:
         slat, slon = map(math.radians, [station["latitude"], station["longitude"]])
         a = (math.sin((slat - latitude) / 2) ** 2
              + math.cos(latitude) * math.cos(slat) * math.sin((slon - longitude) / 2) ** 2)
-        distance = 6371.0 * 2 * math.asin(math.sqrt(min(1.0, max(0.0, a))))
-        if distance <= request["radius_km"]:
+        distance = 6371.0088 * 2 * math.asin(math.sqrt(min(1.0, max(0.0, a))))
+        if distance <= request["radius_km"] + 1e-9:
             nearby.add(station["station_id"])
     eligible = nearby.intersection(snapshot.observations.station_id)
     return {
@@ -92,14 +94,32 @@ def run_demo_request(request: dict, predict_availability, rank_stations) -> list
     if observations.empty:
         return []
     predictions = predict_availability(observations, request["prediction_horizon"])
-    return rank_stations(predictions, load_station_metadata(), request)
+    recommendations = rank_stations(predictions, load_station_metadata(), request)
+    # Nehir normalizes IDs to strings; the revised team output uses integers.
+    return [{**row, "station_id": int(row["station_id"])} for row in recommendations]
+
+
+def verify_frozen_model_artifact():
+    """Check the original artifact against the team's final config before loading."""
+    root = Path(__file__).resolve().parents[1]
+    config = json.loads((root / "outputs/tables/final_model_config.json").read_text())
+    path = root / config["model_artifact"]
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Verified Random Forest artifact required: {config['model_artifact']}"
+        )
+    with path.open("rb") as artifact:
+        digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+    if digest != config["artifact_sha256"]:
+        raise ValueError("Random Forest artifact SHA-256 does not match the final model config.")
+    return path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inspect-only", action="store_true")
     parser.add_argument("--scenario", choices=SCENARIOS, default="primary")
-    parser.add_argument("--prediction-module", default="src.prediction",
+    parser.add_argument("--prediction-module", default="src.prediction_integration",
                         help="module exposing predict_availability")
     parser.add_argument("--recommendation-module", default="src.recommendation",
                         help="module exposing rank_stations")
@@ -136,6 +156,10 @@ def main():
     except (ModuleNotFoundError, AttributeError) as exc:
         parser.exit(2, f"Integration component not ready: {exc}. "
                     "Use --inspect-only until the teammates' functions are available.\n")
+    try:
+        verify_frozen_model_artifact()
+    except (FileNotFoundError, ValueError) as exc:
+        parser.exit(2, f"{exc}\nUse --inspect-only until the verified artifact is available.\n")
     for horizon in PREDICTION_HORIZONS:
         request = {**base_request, "prediction_horizon": horizon}
         print(f"\n{horizon}-minute forecast, not live availability:")

@@ -41,6 +41,8 @@ class TestReplay(unittest.TestCase):
         self.assertTrue(x.station_id.is_unique)
         self.assertTrue(x[SNAPSHOT_FEATURE_COLUMNS].notna().all().all())
         self.assertEqual(x.prediction_timestamp.unique().tolist(), [TIME])
+        self.assertTrue(x.time.eq(pd.Timestamp(TIME)).all())
+        self.assertIsNone(x.time.dt.tz)
         self.assertFalse({"target", "target_time", "future_idle", "prediction_horizon"} & set(x))
         self.assertTrue(np.allclose(x.current_idle + x.current_busy, x.station_capacity))
         for horizon in (30, 40, 60):
