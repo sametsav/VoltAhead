@@ -15,7 +15,10 @@ Team-approved configuration:
 import numpy as np
 import pandas as pd
 
-import data_loader as dl
+if __package__:
+    from . import data_loader as dl
+else:
+    import data_loader as dl
 
 
 # ---------------------------------------------------------

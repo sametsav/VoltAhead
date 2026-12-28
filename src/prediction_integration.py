@@ -8,7 +8,10 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from preprocessing import FEATURE_COLUMNS, PREDICTION_HORIZONS
+if __package__:
+    from .preprocessing import FEATURE_COLUMNS, PREDICTION_HORIZONS
+else:
+    from preprocessing import FEATURE_COLUMNS, PREDICTION_HORIZONS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
