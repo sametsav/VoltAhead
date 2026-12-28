@@ -3,7 +3,7 @@
 Returns Section 5 recommendation dicts. Real: station ids, coordinates and Haversine distances.
 NOT real: ``availability_probability`` / ``predicted_availability`` are deterministic placeholders
 derived from a hash, unrelated to the Random Forest model. The UI shows a permanent MOCK banner.
-Replace with the real pipeline before the final demonstration (VOLTAHEAD_BACKEND=real).
+Used only when VOLTAHEAD_BACKEND=mock; the default is the real pipeline.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import hashlib
 import math
 from datetime import datetime
 
+from app.contract import station_sort_key
 from app.stations import load_station_metadata
 
 LABEL = "MOCK"
@@ -37,7 +38,7 @@ def recommend(request: dict) -> list[dict]:
         if d <= request["radius_km"]:
             p = _placeholder_probability(s["station_id"], request["prediction_timestamp"], horizon)
             rows.append((-p, d, s["station_id"], s, p))
-    rows.sort(key=lambda t: t[:3])
+    rows.sort(key=lambda t: (t[0], t[1], station_sort_key(t[2])))
     return [{
         "rank": i, "station_id": s["station_id"], "latitude": s["latitude"], "longitude": s["longitude"],
         "distance_km": round(d, 3), "prediction_horizon": horizon,

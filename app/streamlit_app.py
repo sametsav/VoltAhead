@@ -1,7 +1,7 @@
 """VoltAhead - EV charging station recommendation (university prototype).
 
 Run from the repository root:   streamlit run app/streamlit_app.py
-Real backend:                   VOLTAHEAD_BACKEND=real streamlit run app/streamlit_app.py
+UI development without model:   VOLTAHEAD_BACKEND=mock streamlit run app/streamlit_app.py
 
 This file only collects inputs and renders a validated backend response.
 It contains no model inference, filtering by radius or ranking logic.
@@ -96,7 +96,7 @@ def sidebar(backend: Backend) -> tuple[dict | None, bool]:
     when = datetime.combine(day, t)
     st.sidebar.caption(f"Available data: {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M}")
 
-    st.sidebar.info("This is an offline prototype: it replays **historical data**, not live charger status.")
+    st.sidebar.info("Offline **historical replay** prototype on recorded **historical data**. Not a live charging station service.")
     run = st.sidebar.button("Find stations", type="primary", width="stretch")
     try:
         request = build_request(st.session_state["lat"], st.session_state["lon"], radius, when, int(horizon))
@@ -189,8 +189,9 @@ def main() -> None:
     req, recs = st.session_state["result"]
     banners(req, backend)
     if not recs:
-        st.warning("No recommendations are available: no charging station lies within "
-                   f"{req['radius_km']:.1f} km of this location. Try a larger radius or a different location.")
+        st.warning("No recommendations are available: no charging station with usable historical data lies within "
+                   f"{req['radius_km']:.1f} km of this location at this time. Try a larger radius, "
+                   "a different location or another historical moment.")
     left, right = st.columns([4, 5], gap="large")
     with left:
         render_map(req, recs)

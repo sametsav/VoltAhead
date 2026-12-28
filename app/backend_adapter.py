@@ -1,15 +1,14 @@
 """Connects the UI to a backend. The UI never imports model, replay or ranking code directly.
 
-VOLTAHEAD_BACKEND   "mock" (default) or "real"
+VOLTAHEAD_BACKEND   "real" (default) or "mock" (UI development only, placeholder probabilities)
 
 Real backend, option A (one function, e.g. an integration module):
     VOLTAHEAD_PIPELINE_ENTRY="module:function"   function(request: dict) -> list[dict]   (Section 2 -> Section 5)
 
 Real backend, option B (the three module functions of the shared contract, Section 6):
-    VOLTAHEAD_REPLAY_ENTRY   default "src.replay:load_historical_snapshot"     (Samet)
-    VOLTAHEAD_PREDICT_ENTRY  default "src.prediction:predict_availability"     (Zumra)
+    VOLTAHEAD_REPLAY_ENTRY   default "src.historical_replay:load_historical_snapshot"    (Samet)
+    VOLTAHEAD_PREDICT_ENTRY  default "src.prediction_integration:predict_availability"  (Zumra)
     VOLTAHEAD_RANK_ENTRY     default "src.recommendation:rank_stations"        (Nehir)
-    The default module paths are placeholders until the team agrees on file names.
     Calls: snapshot = replay(ts); predictions = predict(snapshot, horizon); rank(predictions, stations, request)
 
 No silent fallback from real to mock: a missing module or a failing call is shown as an error.
@@ -28,8 +27,8 @@ from app.contract import ContractError, Recommendation, parse_recommendations
 from app.stations import dataset_period, load_station_metadata
 
 DEFAULTS = {
-    "REPLAY": "src.replay:load_historical_snapshot",
-    "PREDICT": "src.prediction:predict_availability",
+    "REPLAY": "src.historical_replay:load_historical_snapshot",
+    "PREDICT": "src.prediction_integration:predict_availability",
     "RANK": "src.recommendation:rank_stations",
 }
 MAX_LAG_MIN = 120  # longest history lag among the model's input features
@@ -81,7 +80,7 @@ def _compose(replay: Callable, predict: Callable, rank: Callable) -> Callable[[d
 
 
 def get_backend(kind: str | None = None) -> Backend:
-    kind = (kind or os.environ.get("VOLTAHEAD_BACKEND", "mock")).lower()
+    kind = (kind or os.environ.get("VOLTAHEAD_BACKEND", "real")).lower()
     if kind == "mock":
         return Backend("MOCK", mock_backend.recommend)
     if kind != "real":
