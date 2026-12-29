@@ -124,40 +124,90 @@ class TestAdapter(unittest.TestCase):
         self.assertEqual(end, datetime(2023, 1, 21, 22, 55))
 
 
+
 class TestStreamlitPage(unittest.TestCase):
+
     def run_app(self):
         import streamlit as st
         from streamlit.testing.v1 import AppTest
+
         st.cache_resource.clear()
-        env = mock.patch.dict(os.environ, {"VOLTAHEAD_BACKEND": "mock"})
+
+        env = mock.patch.dict(
+            os.environ,
+            {"VOLTAHEAD_BACKEND": "mock"}
+        )
         env.start()
+
         self.addCleanup(env.stop)
         self.addCleanup(st.cache_resource.clear)
-        at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py"), default_timeout=30)
+
+        at = AppTest.from_file(
+            str(
+                Path(__file__).resolve().parents[1]
+                / "app"
+                / "streamlit_app.py"
+            ),
+            default_timeout=30,
+        )
+
         at.run()
         return at
 
     def test_start_page_has_replay_notice(self):
         at = self.run_app()
+
         self.assertFalse(at.exception)
-        self.assertTrue(any("historical data" in i.value.lower() for i in at.sidebar.info))
+
+        text = " ".join(
+            item.value for item in at.markdown
+        ).lower()
+
+        self.assertIn("historical", text)
+        self.assertIn("not live", text)
 
     def test_search_shows_mock_and_replay_banners_and_table(self):
         at = self.run_app()
-        at.sidebar.slider[0].set_value(3.0)
-        at.sidebar.button[0].click().run()
+
+        at.slider[0].set_value(3.0)
+        at.button[0].click().run()
+
         self.assertFalse(at.exception)
-        self.assertTrue(any("MOCK DATA" in e.value for e in at.error))
-        self.assertTrue(any("not real-time" in i.value.lower() for i in at.info))
-        self.assertTrue(len(at.dataframe) >= 1)
+
+        self.assertTrue(
+            any(
+                "mock mode" in item.value.lower()
+                for item in at.warning
+            )
+        )
+
+        text = " ".join(
+            item.value for item in at.markdown
+        ).lower()
+
+        self.assertIn("stations found", text)
+        self.assertIn("predicted availability", text)
 
     def test_no_results_message(self):
         at = self.run_app()
-        at.sidebar.number_input[0].set_value(40.0)
-        at.sidebar.number_input[1].set_value(116.0)
-        at.sidebar.button[0].click().run()
+
+        at.selectbox[0].set_value(
+            "Enter Coordinates"
+        ).run()
+
+        at.number_input[0].set_value(40.0)
+        at.number_input[1].set_value(116.0)
+
+        at.button[0].click().run()
+
         self.assertFalse(at.exception)
-        self.assertTrue(any("No recommendations are available" in w.value for w in at.warning))
+
+        self.assertTrue(
+            any(
+                "no recommendations" in item.value.lower()
+                for item in at.warning
+            )
+        )
 
 
 def rec(rank, station_id, **kw):
@@ -221,20 +271,42 @@ class TestRealBackend(unittest.TestCase):
             recs = backend.recommend(request)  # validates radius filtering and ordering
             self.assertTrue(recs)
 
+    
     def test_app_shows_real_results(self):
         import streamlit as st
         from streamlit.testing.v1 import AppTest
+
         st.cache_resource.clear()
-        with mock.patch.dict(os.environ, {"VOLTAHEAD_BACKEND": "real"}):
-            at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py"),
-                                   default_timeout=120)
+
+        with mock.patch.dict(
+            os.environ,
+            {"VOLTAHEAD_BACKEND": "real"}
+        ):
+            at = AppTest.from_file(
+                str(
+                    Path(__file__).resolve().parents[1]
+                    / "app"
+                    / "streamlit_app.py"
+                ),
+                default_timeout=120,
+            )
+
             at.run()
-            at.sidebar.slider[0].set_value(3.0)
-            at.sidebar.button[0].click().run()
+            at.slider[0].set_value(3.0)
+            at.button[0].click().run()
+
         st.cache_resource.clear()
+
         self.assertFalse(at.exception)
         self.assertFalse(at.error)
-        self.assertTrue(len(at.dataframe) >= 1)
+
+        text = " ".join(
+            item.value for item in at.markdown
+        ).lower()
+
+        self.assertIn("stations found", text)
+        self.assertIn("predicted availability", text)
+
 
 
 if __name__ == "__main__":
