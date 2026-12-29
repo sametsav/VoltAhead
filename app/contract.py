@@ -6,6 +6,8 @@ Validation here only checks the contract; it does not predict, filter or rank.
 """
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Mapping
@@ -45,6 +47,13 @@ def target_time(request: Mapping[str, Any]) -> datetime:
     return datetime.fromisoformat(request["prediction_timestamp"]) + timedelta(minutes=int(request["prediction_horizon"]))
 
 
+def station_sort_key(station_id: str) -> tuple[int, int | str]:
+    """Station id tie-break, identical to src/recommendation.py: numeric ids by value, then other ids by name."""
+    if re.fullmatch(r"\d+", station_id):
+        return (0, int(station_id))
+    return (1, station_id.casefold())
+
+
 @dataclass(frozen=True)
 class Recommendation:
     rank: int
@@ -78,6 +87,8 @@ def parse_recommendations(raw: Any, request: Mapping[str, Any]) -> list[Recommen
             )
         except (TypeError, ValueError) as exc:
             raise ContractError(f"Recommendation #{i} has an invalid value: {exc}") from exc
+        if not (math.isfinite(rec.latitude) and math.isfinite(rec.longitude)):
+            raise ContractError(f"Station {rec.station_id}: coordinates are missing.")
         if not 0.0 <= rec.availability_probability <= 1.0:
             raise ContractError(f"Station {rec.station_id}: availability_probability must be between 0 and 1.")
         if rec.predicted_availability not in (0, 1):
@@ -91,7 +102,7 @@ def parse_recommendations(raw: Any, request: Mapping[str, Any]) -> list[Recommen
         raise ContractError("A station appears more than once in the recommendations.")
     if [r.rank for r in out] != list(range(1, len(out) + 1)):
         raise ContractError("Ranks must be 1, 2, 3, ... in list order.")
-    order = [(-r.availability_probability, r.distance_km, r.station_id) for r in out]
+    order = [(-r.availability_probability, r.distance_km, station_sort_key(r.station_id)) for r in out]
     if order != sorted(order):
         raise ContractError("Recommendations are not ordered by the contract "
                             "(probability descending, then distance ascending, then station_id).")

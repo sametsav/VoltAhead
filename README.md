@@ -275,9 +275,13 @@ The reusable module was verified to reproduce the notebook-generated datasets ex
 
 ## Interface (prototype)
 
-A Streamlit interface for the recommendation workflow lives in `app/`. It starts with a clearly labelled
-**mock** backend; see `docs/ui_backend_contract.md` for how the real backend plugs in.
+A Streamlit interface for the recommendation workflow lives in `app/`. It runs the real workflow
+(historical replay, Random Forest prediction, ranking). It is an offline prototype, not a live service.
 
 ```bash
+unzip -n data/VoltAhead_Dataset.zip -d data/
+# place the model at outputs/models/random_forest/initial_model.joblib
 streamlit run app/streamlit_app.py
 ```
+
+See `docs/ui_backend_contract.md` for mock mode and details.

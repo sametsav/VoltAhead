@@ -11,8 +11,8 @@ The UI (`app/`) follows the **VoltAhead Shared Integration Contract** exactly:
 
 | `VOLTAHEAD_BACKEND` | What runs |
 |---|---|
-| `mock` (default) | `app/mock_backend.py`: real stations and distances, **placeholder probabilities**. The UI shows a permanent MOCK banner. |
-| `real` | The real modules, wired by `app/backend_adapter.py`. There is no silent fallback to the mock. |
+| `mock` | `app/mock_backend.py`: real stations and distances, **placeholder probabilities**. The UI shows a permanent MOCK banner. |
+| `real` (default) | The real modules, wired by `app/backend_adapter.py`. There is no silent fallback to the mock. |
 
 Real backend, option A: one function `recommend(request) -> list[dict]`
 (`VOLTAHEAD_PIPELINE_ENTRY="module:function"`).
@@ -25,7 +25,8 @@ predictions = predict_availability(snapshot, prediction_horizon)         # Zumra
 result      = rank_stations(predictions, station_metadata, request)      # Nehir   VOLTAHEAD_RANK_ENTRY
 ```
 
-Default module paths (`src.replay`, `src.prediction`, `src.recommendation`) are placeholders until the team agrees on file names.
+Default module paths: `src.historical_replay`, `src.prediction_integration`, `src.recommendation`.
+Station id ties are ordered as in `src/recommendation.py` (numeric by value, then other ids by name).
 Station metadata comes from `outputs/tables/selected_stations.csv` (real coordinates, ids as strings such as `"1847"`).
 
 ## Run
@@ -33,15 +34,13 @@ Station metadata comes from `outputs/tables/selected_stations.csv` (real coordin
 ```bash
 python3 -m venv .venv-ui && source .venv-ui/bin/activate
 python -m pip install -r requirements.txt
-streamlit run app/streamlit_app.py                           # mock
-VOLTAHEAD_BACKEND=real streamlit run app/streamlit_app.py    # real modules
-python -m unittest tests.test_app                            # UI tests
+streamlit run app/streamlit_app.py                           # real backend
+VOLTAHEAD_BACKEND=mock streamlit run app/streamlit_app.py    # UI only, placeholder probabilities
+python -m unittest tests.test_app                            # UI and integration tests
 ```
 
-## Integration points to confirm with the team
+The real backend needs two local files that are not committed:
 
-1. **Station id format.** Dataset ids are numeric. The UI and the metadata use the string form `"1847"`. All modules must return the same string (not `1847`, not `"station_1847"`).
-2. **Module file names** for the three functions (see above).
-3. **Valid `prediction_timestamp` range.** The UI allows 2022-12-01 02:00 to 2023-01-21 22:55: the dataset period (`dataset_config.json`) minus the 120-minute lag history and the 60-minute maximum horizon. Samet's replay should confirm or narrow this and must raise an understandable error otherwise.
-4. **Random Forest artifact.** `outputs/models/random_forest/initial_model.joblib` and `outputs/tables/final_model_config.json` are not in the repository checkout yet (Nehir's handoff).
-5. Section 5 has no charger count and no `target_timestamp`; the UI shows `prediction_timestamp + prediction_horizon` computed from the request.
+- the dataset CSVs in `data/` (unzip `data/VoltAhead_Dataset.zip` there),
+- `outputs/models/random_forest/initial_model.joblib` (SHA-256 in `outputs/tables/final_model_config.json`).
+  Load it with the library versions listed in `outputs/tables/random_forest_initial_metadata.json`.
